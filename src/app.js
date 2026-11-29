@@ -1,5 +1,5 @@
 /**
- * Povezuje korisni?ki interfejs, stanje scene i oba renderera.
+ * Povezuje korisni?ki interfejs, stanje scene i ddd oba renderera.
  */
 import {
   fmt,
