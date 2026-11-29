@@ -200,6 +200,70 @@ test("scene scripts create, configure and delete objects across runs", () => {
   assert.equal(app.bodies.filter(body => body.kind === "star").length, 1);
 });
 
+test("console marks the last complete row and resumes a partial row without repeating commands", () => {
+  const { app } = makeApplication();
+  app.select = () => {};
+  const frames = [];
+  const element = () => ({
+    children: [], dataset: {}, style: {}, events: {}, attributes: {}, classes: new Set(),
+    scrollLeft: 0, scrollTop: 0, clientWidth: 300, clientHeight: 100, offsetHeight: 18,
+    appendChild(child) { this.children.push(child); },
+    addEventListener(name, listener) { this.events[name] = listener; },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    get classList() {
+      return { add: name => this.classes.add(name), remove: name => this.classes.delete(name),
+        toggle: (name, on) => on ? this.classes.add(name) : this.classes.delete(name) };
+    },
+  });
+  const input = element(), gutter = element(), code = element(), status = element(), run = element();
+  code.parentElement = element();
+  const nodes = { sceneScriptInput: input, sceneScriptLines: gutter, sceneScriptText: code,
+    sceneScriptStatus: status, runSceneScript: run };
+  const editorSource = readFileSync(new URL("../src/sceneScriptEditor.js", import.meta.url), "utf8");
+  const setupEditor = runInNewContext(editorSource.replace("export function", "function") + "\nsetupSceneScriptEditor", {
+    document: { createElement: element },
+    ResizeObserver: class { observe() {} },
+    requestAnimationFrame: callback => frames.push(callback),
+  });
+  const sourceRows = ["create.star();", "create.planet(); create.bad();", "create.asteroid();"];
+  input.value = sourceRows.join("\n");
+  setupEditor({ querySelector: selector => nodes[selector.slice(1)] },
+    (source, offset) => app.executeSceneScript(source, 1, offset));
+  const marker = () => gutter.children.findIndex(row => row.attributes["aria-pressed"] === "true") + 1;
+  const shades = () => code.children.map(row => row.classes.has("executed"));
+  const flush = () => { while (frames.length) frames.shift()(); };
+  run.events.click();
+  frames.shift()();
+  assert.equal(marker(), 1);
+  assert.deepEqual(shades(), [true, false, false]);
+  flush();
+  assert.match(status.textContent, /Linija 2/);
+  assert.equal(marker(), 1);
+  assert.deepEqual(shades(), [true, false, false]);
+  run.events.click();
+  flush();
+  assert.equal(app.bodies.length, 2);
+
+  input.value = input.value.replace("; create.bad()", ";planet1.radius(500)");
+  input.events.input();
+  run.events.click();
+  flush();
+  assert.equal(marker(), 3);
+  assert.deepEqual(shades(), [true, true, true]);
+  assert.equal(app.bodies.length, 3);
+  assert.equal(app.bodies[1].diameter, 1000);
+  run.events.click();
+  flush();
+  assert.equal(status.textContent, "Nema preostalih komandi.");
+  assert.equal(app.bodies.length, 3);
+  input.value += "\ncreate.star();";
+  input.events.input();
+  run.events.click();
+  flush();
+  assert.equal(marker(), 4);
+  assert.equal(app.bodies.at(-1).scriptName, "star2");
+});
+
 test("script suggestions follow command context and preserve text after the cursor", () => {
   const suggest = (text, caret = text.length) => sceneScriptSuggestions(text, caret, []);
   assert.equal(suggest("cre").options[0].text, "create.");

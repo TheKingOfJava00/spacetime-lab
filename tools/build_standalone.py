@@ -19,7 +19,7 @@ html = re.sub(
 
 # Redosled je va?an: zavisnosti moraju biti definisane pre aplikacije.
 modules = []
-for name in ("ephemeris", "physics", "math", "collisions", "simulation", "asteroid", "objectShaders", "instruments", "observer", "render2d", "render3d", "telescope", "sceneScript", "app"):
+for name in ("ephemeris", "physics", "math", "collisions", "simulation", "asteroid", "objectShaders", "instruments", "observer", "render2d", "render3d", "telescope", "sceneScript", "sceneScriptEditor", "app"):
     source = (ROOT / "src" / f"{name}.js").read_text(encoding="utf-8")
     # Import mo?e zauzimati vi?e redova. U spojenom modulu vi?e nije potreban.
     source = re.sub(r"^import\s+[\s\S]*?;\s*", "", source, flags=re.M)

@@ -52,7 +52,7 @@ export function nextScriptName(kind, bodies, absorbed = []) {
   return prefix + index;
 }
 
-export function sceneScriptSuggestions(source, caret, bodies, absorbed = [], startLine = 1) {
+export function sceneScriptSuggestions(source, caret, bodies, absorbed = [], startLine = 1, resumeOffset) {
   const before = source.slice(0, caret);
   if (before.slice(before.lastIndexOf("\n") + 1).includes("//")) return null;
   const code = before.replace(/\/\/[^\r\n]*/g, "");
@@ -77,7 +77,7 @@ export function sceneScriptSuggestions(source, caret, bodies, absorbed = [], sta
     // Include the names that preceding create, delete and rename commands leave
     // available before this cursor, using the same numbering as execution.
     const names = new Map(bodies.filter(body => body.scriptName).map(body => [body.scriptName, body]));
-    const prior = code.split("\n").slice(startLine - 1).join("\n");
+    const prior = before.slice(resumeOffset ?? before.split("\n").slice(0, startLine - 1).reduce((offset, row) => offset + row.length + 1, 0)).replace(/\/\/[^\r\n]*/g, "");
     const completed = new RegExp(String.raw`(?:^|[;\n])[ \t]*${scriptStatement}`, "giu");
     for (const [, action, name, args] of prior.matchAll(completed)) {
       const target = scriptKey(action), key = scriptKey(name);
@@ -109,12 +109,11 @@ export function sceneScriptSuggestions(source, caret, bodies, absorbed = [], sta
 
 // Yield one validated command at a time. The caller applies it before the
 // next lookup, so a recently freed name can be reused within the same script.
-export function* sceneCommands(source, lookup, startLine = 1, absorbed = []) {
-  if (startLine > 1) source = source.split("\n").slice(startLine - 1).join("\n");
+export function* sceneCommands(source, lookup, startLine = 1, absorbed = [], resumeOffset) {
   const statement = new RegExp(scriptStatement, "giyu");
   const separator = /(?:[\s;]|\/\/[^\r\n]*)*/y;
-  let position = 0;
-  let line = startLine;
+  let position = resumeOffset ?? source.split("\n").slice(0, startLine - 1).reduce((offset, row) => offset + row.length + 1, 0);
+  let line = resumeOffset === undefined ? startLine : source.slice(0, position).split("\n").length;
   while (position < source.length) {
     separator.lastIndex = position;
     line += separator.exec(source)[0].split("\n").length - 1;
@@ -127,19 +126,20 @@ export function* sceneCommands(source, lookup, startLine = 1, absorbed = []) {
     if (!match) fail("Očekivana je komanda oblika objekat.svojstvo(...).");
     position = statement.lastIndex;
     line += match[0].split("\n").length - 1;
+    const located = command => ({ ...command, line: commandLine, endLine: line, end: position });
     const [, receiver, member, raw] = match;
     const target = scriptKey(receiver), property = scriptKey(member);
     if (target === "create" || target === "creat") {
       const kind = scriptKinds.get(property);
       if (!kind || raw === undefined || raw.trim()) fail("Koristi create.planet(), create.bhole(), create.star() ili create.asteroid().");
-      yield { type: "create", kind };
+      yield located({ type: "create", kind });
       continue;
     }
     if (target === "delete") {
       if (raw?.trim()) fail("Komanda delete ne prima argumente.");
       const body = lookup(property);
       if (!body) fail(`Objekat ${property} ne postoji.`);
-      yield { type: "delete", body };
+      yield located({ type: "delete", body });
       continue;
     }
     const body = lookup(target);
@@ -153,7 +153,7 @@ export function* sceneCommands(source, lookup, startLine = 1, absorbed = []) {
       const existing = lookup(scriptName);
       if ((existing && existing !== body) || [...absorbed].some(item => item !== body && item.scriptName === scriptName))
         fail(`Ime ${name} već pripada drugom telu.`);
-      yield { body, name, scriptName };
+      yield located({ body, name, scriptName });
       continue;
     }
     const vector = property === "position" || property === "motion_vector";
@@ -168,20 +168,20 @@ export function* sceneCommands(source, lookup, startLine = 1, absorbed = []) {
       const diameter = values[0] * 2;
       if (!Number.isFinite(diameter) || !Number.isFinite(massFromBody({ ...body, diameter, mass: null })))
         fail("Poluprečnik je izvan podržanog opsega.");
-      yield { body, diameter };
+      yield located({ body, diameter });
     } else if (vector) {
-      if (property === "position") yield { body, position: values };
+      if (property === "position") yield located({ body, position: values });
       else {
         const length = Math.hypot(...values);
         if (!length || !Number.isFinite(length)) fail("Vektor kretanja mora imati konačnu dužinu veću od nule.");
-        yield { body, offset: values };
+        yield located({ body, offset: values });
       }
     } else if (property === "speed") {
       if (values.length !== 1 || values[0] < 0) fail("speed očekuje nenegativnu brzinu u km/s.");
-      yield { body, speed: values[0] };
+      yield located({ body, speed: values[0] });
     } else if (property === "velocity") {
       if (values.length !== 1) fail("velocity očekuje konstantno ubrzanje u km/s².");
-      yield { body, acceleration: values[0] };
+      yield located({ body, acceleration: values[0] });
     } else {
       fail(`Nepoznato svojstvo ${property}.`);
     }

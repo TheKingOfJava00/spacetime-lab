@@ -24,6 +24,7 @@ import {
 import { createTelescope, TelescopeView } from "./telescope.js";
 import { PLANET_MATERIALS, planetMaterialIndex } from "./objectShaders.js";
 import { COLLISION_MODES } from "./collisions.js";
+import { setupSceneScriptEditor } from "./sceneScriptEditor.js";
 import { sceneCommands, nextScriptName, sceneScriptHelp, sceneScriptSuggestions } from "./sceneScript.js";
 import {
   NewtonSimulation,
@@ -608,61 +609,8 @@ class Application {
     });
     $("closeSceneConsole").addEventListener("click", () => sceneConsole.close());
     const scriptInput = $("sceneScriptInput");
-    const scriptStatus = $("sceneScriptStatus");
-    const scriptLines = $("sceneScriptLines");
-    let scriptStartLine = 1;
-    const alignScriptLines = () => {
-      scriptLines.style.transform = `translateY(${-scriptInput.scrollTop}px)`;
-    };
-    const markStartLine = (line) => {
-      const previous = scriptLines.children[scriptStartLine - 1];
-      if (previous) {
-        previous.setAttribute("aria-pressed", "false");
-        previous.tabIndex = -1;
-      }
-      scriptStartLine = line;
-      const marker = scriptLines.children[line - 1];
-      marker.setAttribute("aria-pressed", "true");
-      marker.tabIndex = 0;
-      $("runSceneScript").title = `Izvrši skriptu od reda ${line}`;
-    };
-    const updateScriptLines = () => {
-      const count = scriptInput.value.split("\n").length;
-      while (scriptLines.children.length > count) scriptLines.lastElementChild.remove();
-      for (let line = scriptLines.children.length + 1; line <= count; line++) {
-        const marker = document.createElement("button");
-        marker.type = "button";
-        marker.textContent = line;
-        marker.dataset.line = line;
-        marker.setAttribute("aria-label", `Počni od reda ${line}`);
-        marker.setAttribute("aria-pressed", "false");
-        marker.tabIndex = -1;
-        scriptLines.appendChild(marker);
-      }
-      markStartLine(Math.min(scriptStartLine, count));
-      alignScriptLines();
-    };
-    scriptInput.addEventListener("input", updateScriptLines);
-    scriptInput.addEventListener("scroll", alignScriptLines);
-    scriptLines.addEventListener("click", (e) => {
-      const marker = e.target.closest("[data-line]");
-      if (marker) markStartLine(Number(marker.dataset.line));
-    });
-    scriptLines.addEventListener("keydown", (e) => {
-      const step = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-      if (!step) return;
-      e.preventDefault();
-      const line = Math.min(scriptLines.children.length, Math.max(1, scriptStartLine + step));
-      markStartLine(line);
-      const rowHeight = scriptLines.children[0].offsetHeight;
-      const top = (line - 1) * rowHeight;
-      if (top < scriptInput.scrollTop) scriptInput.scrollTop = top;
-      if (top + rowHeight > scriptInput.scrollTop + scriptInput.clientHeight - 18)
-        scriptInput.scrollTop = top + rowHeight - scriptInput.clientHeight + 18;
-      alignScriptLines();
-      scriptLines.children[line - 1].focus({ preventScroll: true });
-    });
-    updateScriptLines();
+    const scriptEditor = setupSceneScriptEditor(sceneConsole,
+      (source, offset) => this.executeSceneScript(source, 1, offset));
     const suggestionsList = $("sceneScriptSuggestions");
     let completion = null;
     let selectedSuggestion = 0;
@@ -684,7 +632,7 @@ class Application {
       }
       completion = sceneScriptSuggestions(
         scriptInput.value, scriptInput.selectionStart, this.bodies,
-        this.simulation?.absorbed, scriptStartLine,
+        this.simulation?.absorbed, 1, scriptEditor.resumeOffset,
       );
       if (!completion) {
         closeSuggestions();
@@ -708,7 +656,7 @@ class Application {
       const option = options[index];
       scriptInput.setRangeText(option.text, start, end, "end");
       scriptInput.setSelectionRange(start + option.cursor, start + option.cursor);
-      updateScriptLines();
+      scriptEditor.refresh();
       updateSuggestions();
     };
     scriptInput.addEventListener("input", (e) => {
@@ -747,19 +695,6 @@ class Application {
     suggestionsList.addEventListener("click", (e) => {
       const row = e.target.closest("[data-suggestion]");
       if (row && completion) useSuggestion(Number(row.dataset.suggestion));
-    });
-    $("runSceneScript").addEventListener("click", () => {
-      try {
-        const { count, names } = this.runSceneScript(scriptInput.value, scriptStartLine);
-        scriptStatus.textContent = count
-          ? `Izvršenih komandi: ${count}.${names.length ? " Dodato: " + names.join(", ") + "." : ""}`
-          : `Nema komandi od reda ${scriptStartLine}.`;
-        scriptStatus.classList.remove("error");
-      } catch (error) {
-        scriptStatus.textContent = error.message + (error.appliedCommands
-          ? ` · Izvršeno pre greške: ${error.appliedCommands}.` : "");
-        scriptStatus.classList.add("error");
-      }
     });
     $("sceneConsoleForm").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -2013,11 +1948,18 @@ class Application {
     this.notify(`Dodat objekat: ${b.name}. Svojstva menjaj u levom panelu.`);
   }
   runSceneScript(source, startLine = 1) {
+    const execution = this.executeSceneScript(source, startLine);
+    for (let step = execution.next(); ; step = execution.next()) {
+      if (step.done) return step.value;
+    }
+  }
+
+  *executeSceneScript(source, startLine = 1, resumeOffset) {
     const added = new Set();
     const lookup = name => this.bodies.find(body => body.scriptName === name);
     let count = 0;
     try {
-      for (const command of sceneCommands(source, lookup, startLine, this.simulation?.absorbed)) {
+      for (const command of sceneCommands(source, lookup, startLine, this.simulation?.absorbed, resumeOffset)) {
         if (count === 0) this.finishScale();
         const { type, body, name, scriptName, position, diameter, speed, acceleration, offset } = command;
         if (type === "create") {
@@ -2037,6 +1979,7 @@ class Application {
           if (offset) body.showVelocity = true;
         }
         count++;
+        yield command;
       }
       return { count, names: [...added].map(body => body.scriptName) };
     } catch (error) {

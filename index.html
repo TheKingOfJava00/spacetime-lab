@@ -674,11 +674,14 @@
                 <div class="scene-script-gutter" role="group" aria-label="Izbor početnog reda">
                   <div id="sceneScriptLines"></div>
                 </div>
-                <textarea id="sceneScriptInput" rows="7" wrap="off" spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-controls="sceneScriptSuggestions" placeholder="create.planet();
+                <div class="scene-script-surface">
+                  <textarea id="sceneScriptInput" rows="7" wrap="off" spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-controls="sceneScriptSuggestions" placeholder="create.planet();
 planet1.radius(12500);
 planet1.position(33495, 3434, 34343);
 planet1.speed(25);
 planet1.motion_vector(0, 1, 0);"></textarea>
+                  <div class="scene-script-overlay" aria-hidden="true"><div id="sceneScriptText"></div></div>
+                </div>
                 <div id="sceneScriptSuggestions" class="scene-script-suggestions hidden" role="listbox" aria-label="Predlozi komandi"></div>
               </div>
               <div class="scene-script-actions">

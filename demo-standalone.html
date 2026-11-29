@@ -1050,19 +1050,43 @@ details summary span {
   background: #ff5369;
   box-shadow: 0 0 6px #ff536980;
 }
-.scene-script-editor textarea {
-  width: 100%;
-  min-height: 96px;
-  resize: vertical;
-  padding: 9px 10px;
-  border: 1px solid #38566c;
-  border-radius: 0 8px 8px 0;
+.scene-script-surface {
+  position: relative;
+  min-width: 0;
   background: #081420;
-  color: #d7e8f4;
+  border-radius: 0 8px 8px 0;
+}
+.scene-script-editor textarea, #sceneScriptText {
+  padding: 9px 10px;
   font: 12px/18px ui-monospace, monospace;
   tab-size: 2;
   white-space: pre;
 }
+.scene-script-editor textarea {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  border: 1px solid #38566c;
+  border-radius: 0 8px 8px 0;
+  background: transparent;
+  color: transparent;
+  caret-color: #d7e8f4;
+}
+.scene-script-overlay {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  pointer-events: none;
+  overflow: hidden;
+}
+#sceneScriptText {
+  width: max-content;
+  color: #d7e8f4;
+}
+#sceneScriptText > div { height: 18px; }
+#sceneScriptText .executed, .scene-script-gutter button.executed { color: #74808b; }
+.scene-script-actions button:disabled { opacity: .55; }
 .scene-script-editor textarea::placeholder { color: #8ca8bc; }
 .scene-script-editor textarea:focus-visible { outline: 1px solid var(--cyan); }
 .scene-script-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -2462,11 +2486,14 @@ details summary span {
                 <div class="scene-script-gutter" role="group" aria-label="Izbor početnog reda">
                   <div id="sceneScriptLines"></div>
                 </div>
-                <textarea id="sceneScriptInput" rows="7" wrap="off" spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-controls="sceneScriptSuggestions" placeholder="create.planet();
+                <div class="scene-script-surface">
+                  <textarea id="sceneScriptInput" rows="7" wrap="off" spellcheck="false" autocomplete="off" aria-autocomplete="list" aria-controls="sceneScriptSuggestions" placeholder="create.planet();
 planet1.radius(12500);
 planet1.position(33495, 3434, 34343);
 planet1.speed(25);
 planet1.motion_vector(0, 1, 0);"></textarea>
+                  <div class="scene-script-overlay" aria-hidden="true"><div id="sceneScriptText"></div></div>
+                </div>
                 <div id="sceneScriptSuggestions" class="scene-script-suggestions hidden" role="listbox" aria-label="Predlozi komandi"></div>
               </div>
               <div class="scene-script-actions">
@@ -7210,7 +7237,7 @@ function nextScriptName(kind, bodies, absorbed = []) {
   return prefix + index;
 }
 
-function sceneScriptSuggestions(source, caret, bodies, absorbed = [], startLine = 1) {
+function sceneScriptSuggestions(source, caret, bodies, absorbed = [], startLine = 1, resumeOffset) {
   const before = source.slice(0, caret);
   if (before.slice(before.lastIndexOf("\n") + 1).includes("//")) return null;
   const code = before.replace(/\/\/[^\r\n]*/g, "");
@@ -7235,7 +7262,7 @@ function sceneScriptSuggestions(source, caret, bodies, absorbed = [], startLine 
     // Include the names that preceding create, delete and rename commands leave
     // available before this cursor, using the same numbering as execution.
     const names = new Map(bodies.filter(body => body.scriptName).map(body => [body.scriptName, body]));
-    const prior = code.split("\n").slice(startLine - 1).join("\n");
+    const prior = before.slice(resumeOffset ?? before.split("\n").slice(0, startLine - 1).reduce((offset, row) => offset + row.length + 1, 0)).replace(/\/\/[^\r\n]*/g, "");
     const completed = new RegExp(String.raw`(?:^|[;\n])[ \t]*${scriptStatement}`, "giu");
     for (const [, action, name, args] of prior.matchAll(completed)) {
       const target = scriptKey(action), key = scriptKey(name);
@@ -7267,12 +7294,11 @@ function sceneScriptSuggestions(source, caret, bodies, absorbed = [], startLine 
 
 // Yield one validated command at a time. The caller applies it before the
 // next lookup, so a recently freed name can be reused within the same script.
-function* sceneCommands(source, lookup, startLine = 1, absorbed = []) {
-  if (startLine > 1) source = source.split("\n").slice(startLine - 1).join("\n");
+function* sceneCommands(source, lookup, startLine = 1, absorbed = [], resumeOffset) {
   const statement = new RegExp(scriptStatement, "giyu");
   const separator = /(?:[\s;]|\/\/[^\r\n]*)*/y;
-  let position = 0;
-  let line = startLine;
+  let position = resumeOffset ?? source.split("\n").slice(0, startLine - 1).reduce((offset, row) => offset + row.length + 1, 0);
+  let line = resumeOffset === undefined ? startLine : source.slice(0, position).split("\n").length;
   while (position < source.length) {
     separator.lastIndex = position;
     line += separator.exec(source)[0].split("\n").length - 1;
@@ -7285,19 +7311,20 @@ function* sceneCommands(source, lookup, startLine = 1, absorbed = []) {
     if (!match) fail("Očekivana je komanda oblika objekat.svojstvo(...).");
     position = statement.lastIndex;
     line += match[0].split("\n").length - 1;
+    const located = command => ({ ...command, line: commandLine, endLine: line, end: position });
     const [, receiver, member, raw] = match;
     const target = scriptKey(receiver), property = scriptKey(member);
     if (target === "create" || target === "creat") {
       const kind = scriptKinds.get(property);
       if (!kind || raw === undefined || raw.trim()) fail("Koristi create.planet(), create.bhole(), create.star() ili create.asteroid().");
-      yield { type: "create", kind };
+      yield located({ type: "create", kind });
       continue;
     }
     if (target === "delete") {
       if (raw?.trim()) fail("Komanda delete ne prima argumente.");
       const body = lookup(property);
       if (!body) fail(`Objekat ${property} ne postoji.`);
-      yield { type: "delete", body };
+      yield located({ type: "delete", body });
       continue;
     }
     const body = lookup(target);
@@ -7311,7 +7338,7 @@ function* sceneCommands(source, lookup, startLine = 1, absorbed = []) {
       const existing = lookup(scriptName);
       if ((existing && existing !== body) || [...absorbed].some(item => item !== body && item.scriptName === scriptName))
         fail(`Ime ${name} već pripada drugom telu.`);
-      yield { body, name, scriptName };
+      yield located({ body, name, scriptName });
       continue;
     }
     const vector = property === "position" || property === "motion_vector";
@@ -7326,24 +7353,174 @@ function* sceneCommands(source, lookup, startLine = 1, absorbed = []) {
       const diameter = values[0] * 2;
       if (!Number.isFinite(diameter) || !Number.isFinite(massFromBody({ ...body, diameter, mass: null })))
         fail("Poluprečnik je izvan podržanog opsega.");
-      yield { body, diameter };
+      yield located({ body, diameter });
     } else if (vector) {
-      if (property === "position") yield { body, position: values };
+      if (property === "position") yield located({ body, position: values });
       else {
         const length = Math.hypot(...values);
         if (!length || !Number.isFinite(length)) fail("Vektor kretanja mora imati konačnu dužinu veću od nule.");
-        yield { body, offset: values };
+        yield located({ body, offset: values });
       }
     } else if (property === "speed") {
       if (values.length !== 1 || values[0] < 0) fail("speed očekuje nenegativnu brzinu u km/s.");
-      yield { body, speed: values[0] };
+      yield located({ body, speed: values[0] });
     } else if (property === "velocity") {
       if (values.length !== 1) fail("velocity očekuje konstantno ubrzanje u km/s².");
-      yield { body, acceleration: values[0] };
+      yield located({ body, acceleration: values[0] });
     } else {
       fail(`Nepoznato svojstvo ${property}.`);
     }
   }
+}
+
+
+// ========= sceneScriptEditor.js =========
+function setupSceneScriptEditor(panel, execute) {
+  const input = panel.querySelector("#sceneScriptInput");
+  const gutter = panel.querySelector("#sceneScriptLines");
+  const text = panel.querySelector("#sceneScriptText");
+  const overlay = text.parentElement;
+  const status = panel.querySelector("#sceneScriptStatus");
+  const run = panel.querySelector("#runSceneScript");
+  const completed = new Set();
+  const rowEnding = /^[ \t;\r]*(?:\/\/.*)?$/;
+  let source, rows = [], resumeOffset = 0, resumeLine = 1;
+  let selectedLine = 1, started = false, running = false, hasCheckpoint = false;
+
+  function align() {
+    gutter.style.transform = `translateY(${-input.scrollTop}px)`;
+    text.style.transform = `translate(${-input.scrollLeft}px, ${-input.scrollTop}px)`;
+    overlay.style.width = input.clientWidth + "px";
+    overlay.style.height = input.clientHeight + "px";
+  }
+
+  function paint(reveal = false) {
+    let last = 0;
+    for (const line of completed) last = Math.max(last, line);
+    const marked = started ? last : selectedLine;
+    for (const [index, button] of Array.from(gutter.children).entries()) {
+      const line = index + 1;
+      const done = completed.has(line);
+      button.classList.toggle("executed", done);
+      button.setAttribute("aria-pressed", String(line === marked));
+      button.tabIndex = line === (marked || selectedLine) ? 0 : -1;
+      text.children[index].classList.toggle("executed", done);
+    }
+    if (reveal && marked && input.clientHeight) {
+      const rowHeight = gutter.children[marked - 1].offsetHeight;
+      const top = 9 + (marked - 1) * rowHeight;
+      if (top < input.scrollTop) input.scrollTop = top - 9;
+      else if (top + rowHeight > input.scrollTop + input.clientHeight)
+        input.scrollTop = top + rowHeight - input.clientHeight + 9;
+    }
+    align();
+  }
+
+  function chooseLine(line) {
+    if (running) return;
+    selectedLine = resumeLine = line;
+    resumeOffset = rows.slice(0, line - 1).reduce((sum, row) => sum + row.length + 1, 0);
+    for (const done of completed) if (done >= line) completed.delete(done);
+    started = false;
+    hasCheckpoint = false;
+    status.textContent = "";
+    status.classList.remove("error");
+    paint(true);
+  }
+
+  function refresh() {
+    if (source === input.value) return;
+    const updated = input.value;
+    const nextRows = updated.split("\n");
+    const reset = source !== undefined && source.slice(0, resumeOffset) !== updated.slice(0, resumeOffset);
+    let changedLine = 1;
+    if (reset) {
+      while (changedLine <= nextRows.length && nextRows[changedLine - 1] === rows[changedLine - 1])
+        changedLine++;
+    }
+    source = updated;
+    rows = nextRows;
+    while (gutter.children.length > rows.length) {
+      gutter.lastElementChild.remove();
+      text.lastElementChild.remove();
+    }
+    for (let i = gutter.children.length; i < rows.length; i++) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.line = i + 1;
+      button.textContent = i + 1;
+      button.setAttribute("aria-label", `Počni od reda ${i + 1}`);
+      gutter.appendChild(button);
+      text.appendChild(document.createElement("div"));
+    }
+    for (const [index, row] of rows.entries()) text.children[index].textContent = row;
+    if (reset) {
+      chooseLine(Math.min(changedLine, rows.length));
+      return;
+    }
+    if (hasCheckpoint) {
+      const tail = source.slice(resumeOffset).split("\n", 1)[0];
+      if (rowEnding.test(tail)) completed.add(resumeLine);
+      else completed.delete(resumeLine);
+    }
+    paint();
+  }
+
+  input.addEventListener("input", refresh);
+  input.addEventListener("scroll", align);
+  new ResizeObserver(align).observe(input);
+  gutter.addEventListener("click", event => {
+    const button = event.target.closest("[data-line]");
+    if (button) chooseLine(Number(button.dataset.line));
+  });
+  gutter.addEventListener("keydown", event => {
+    if (running || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    const step = event.key === "ArrowUp" ? -1 : 1;
+    const line = Math.max(1, Math.min(rows.length, Number(event.target.dataset.line) + step));
+    chooseLine(line);
+    gutter.children[line - 1].focus({ preventScroll: true });
+  });
+  run.addEventListener("click", () => {
+    if (running) return;
+    refresh();
+    running = run.disabled = input.readOnly = true;
+    started = true;
+    status.textContent = "";
+    status.classList.remove("error");
+    paint();
+    const execution = execute(source, resumeOffset);
+
+    function advance() {
+      try {
+        const step = execution.next();
+        if (!step.done) {
+          const { line, endLine, end } = step.value;
+          resumeOffset = end;
+          resumeLine = endLine;
+          hasCheckpoint = true;
+          for (let done = line; done < endLine; done++) completed.add(done);
+          const tail = source.slice(end).split("\n", 1)[0];
+          if (rowEnding.test(tail)) completed.add(endLine);
+          paint(true);
+          requestAnimationFrame(advance);
+          return;
+        }
+        const { count, names } = step.value;
+        status.textContent = count
+          ? `Izvršenih komandi: ${count}.${names.length ? " Dodato: " + names.join(", ") + "." : ""}`
+          : "Nema preostalih komandi.";
+      } catch (error) {
+        status.textContent = error.message + (error.appliedCommands
+          ? ` · Izvršeno pre greške: ${error.appliedCommands}.` : "");
+        status.classList.add("error");
+      }
+      running = run.disabled = input.readOnly = false;
+    }
+    requestAnimationFrame(advance);
+  });
+  refresh();
+  return { refresh, get resumeOffset() { return resumeOffset; } };
 }
 
 
@@ -7920,61 +8097,8 @@ class Application {
     });
     $("closeSceneConsole").addEventListener("click", () => sceneConsole.close());
     const scriptInput = $("sceneScriptInput");
-    const scriptStatus = $("sceneScriptStatus");
-    const scriptLines = $("sceneScriptLines");
-    let scriptStartLine = 1;
-    const alignScriptLines = () => {
-      scriptLines.style.transform = `translateY(${-scriptInput.scrollTop}px)`;
-    };
-    const markStartLine = (line) => {
-      const previous = scriptLines.children[scriptStartLine - 1];
-      if (previous) {
-        previous.setAttribute("aria-pressed", "false");
-        previous.tabIndex = -1;
-      }
-      scriptStartLine = line;
-      const marker = scriptLines.children[line - 1];
-      marker.setAttribute("aria-pressed", "true");
-      marker.tabIndex = 0;
-      $("runSceneScript").title = `Izvrši skriptu od reda ${line}`;
-    };
-    const updateScriptLines = () => {
-      const count = scriptInput.value.split("\n").length;
-      while (scriptLines.children.length > count) scriptLines.lastElementChild.remove();
-      for (let line = scriptLines.children.length + 1; line <= count; line++) {
-        const marker = document.createElement("button");
-        marker.type = "button";
-        marker.textContent = line;
-        marker.dataset.line = line;
-        marker.setAttribute("aria-label", `Počni od reda ${line}`);
-        marker.setAttribute("aria-pressed", "false");
-        marker.tabIndex = -1;
-        scriptLines.appendChild(marker);
-      }
-      markStartLine(Math.min(scriptStartLine, count));
-      alignScriptLines();
-    };
-    scriptInput.addEventListener("input", updateScriptLines);
-    scriptInput.addEventListener("scroll", alignScriptLines);
-    scriptLines.addEventListener("click", (e) => {
-      const marker = e.target.closest("[data-line]");
-      if (marker) markStartLine(Number(marker.dataset.line));
-    });
-    scriptLines.addEventListener("keydown", (e) => {
-      const step = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-      if (!step) return;
-      e.preventDefault();
-      const line = Math.min(scriptLines.children.length, Math.max(1, scriptStartLine + step));
-      markStartLine(line);
-      const rowHeight = scriptLines.children[0].offsetHeight;
-      const top = (line - 1) * rowHeight;
-      if (top < scriptInput.scrollTop) scriptInput.scrollTop = top;
-      if (top + rowHeight > scriptInput.scrollTop + scriptInput.clientHeight - 18)
-        scriptInput.scrollTop = top + rowHeight - scriptInput.clientHeight + 18;
-      alignScriptLines();
-      scriptLines.children[line - 1].focus({ preventScroll: true });
-    });
-    updateScriptLines();
+    const scriptEditor = setupSceneScriptEditor(sceneConsole,
+      (source, offset) => this.executeSceneScript(source, 1, offset));
     const suggestionsList = $("sceneScriptSuggestions");
     let completion = null;
     let selectedSuggestion = 0;
@@ -7996,7 +8120,7 @@ class Application {
       }
       completion = sceneScriptSuggestions(
         scriptInput.value, scriptInput.selectionStart, this.bodies,
-        this.simulation?.absorbed, scriptStartLine,
+        this.simulation?.absorbed, 1, scriptEditor.resumeOffset,
       );
       if (!completion) {
         closeSuggestions();
@@ -8020,7 +8144,7 @@ class Application {
       const option = options[index];
       scriptInput.setRangeText(option.text, start, end, "end");
       scriptInput.setSelectionRange(start + option.cursor, start + option.cursor);
-      updateScriptLines();
+      scriptEditor.refresh();
       updateSuggestions();
     };
     scriptInput.addEventListener("input", (e) => {
@@ -8059,19 +8183,6 @@ class Application {
     suggestionsList.addEventListener("click", (e) => {
       const row = e.target.closest("[data-suggestion]");
       if (row && completion) useSuggestion(Number(row.dataset.suggestion));
-    });
-    $("runSceneScript").addEventListener("click", () => {
-      try {
-        const { count, names } = this.runSceneScript(scriptInput.value, scriptStartLine);
-        scriptStatus.textContent = count
-          ? `Izvršenih komandi: ${count}.${names.length ? " Dodato: " + names.join(", ") + "." : ""}`
-          : `Nema komandi od reda ${scriptStartLine}.`;
-        scriptStatus.classList.remove("error");
-      } catch (error) {
-        scriptStatus.textContent = error.message + (error.appliedCommands
-          ? ` · Izvršeno pre greške: ${error.appliedCommands}.` : "");
-        scriptStatus.classList.add("error");
-      }
     });
     $("sceneConsoleForm").addEventListener("submit", (e) => {
       e.preventDefault();
@@ -9325,11 +9436,18 @@ class Application {
     this.notify(`Dodat objekat: ${b.name}. Svojstva menjaj u levom panelu.`);
   }
   runSceneScript(source, startLine = 1) {
+    const execution = this.executeSceneScript(source, startLine);
+    for (let step = execution.next(); ; step = execution.next()) {
+      if (step.done) return step.value;
+    }
+  }
+
+  *executeSceneScript(source, startLine = 1, resumeOffset) {
     const added = new Set();
     const lookup = name => this.bodies.find(body => body.scriptName === name);
     let count = 0;
     try {
-      for (const command of sceneCommands(source, lookup, startLine, this.simulation?.absorbed)) {
+      for (const command of sceneCommands(source, lookup, startLine, this.simulation?.absorbed, resumeOffset)) {
         if (count === 0) this.finishScale();
         const { type, body, name, scriptName, position, diameter, speed, acceleration, offset } = command;
         if (type === "create") {
@@ -9349,6 +9467,7 @@ class Application {
           if (offset) body.showVelocity = true;
         }
         count++;
+        yield command;
       }
       return { count, names: [...added].map(body => body.scriptName) };
     } catch (error) {

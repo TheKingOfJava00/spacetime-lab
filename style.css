@@ -1042,19 +1042,43 @@ details summary span {
   background: #ff5369;
   box-shadow: 0 0 6px #ff536980;
 }
-.scene-script-editor textarea {
-  width: 100%;
-  min-height: 96px;
-  resize: vertical;
-  padding: 9px 10px;
-  border: 1px solid #38566c;
-  border-radius: 0 8px 8px 0;
+.scene-script-surface {
+  position: relative;
+  min-width: 0;
   background: #081420;
-  color: #d7e8f4;
+  border-radius: 0 8px 8px 0;
+}
+.scene-script-editor textarea, #sceneScriptText {
+  padding: 9px 10px;
   font: 12px/18px ui-monospace, monospace;
   tab-size: 2;
   white-space: pre;
 }
+.scene-script-editor textarea {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  border: 1px solid #38566c;
+  border-radius: 0 8px 8px 0;
+  background: transparent;
+  color: transparent;
+  caret-color: #d7e8f4;
+}
+.scene-script-overlay {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  pointer-events: none;
+  overflow: hidden;
+}
+#sceneScriptText {
+  width: max-content;
+  color: #d7e8f4;
+}
+#sceneScriptText > div { height: 18px; }
+#sceneScriptText .executed, .scene-script-gutter button.executed { color: #74808b; }
+.scene-script-actions button:disabled { opacity: .55; }
 .scene-script-editor textarea::placeholder { color: #8ca8bc; }
 .scene-script-editor textarea:focus-visible { outline: 1px solid var(--cyan); }
 .scene-script-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
