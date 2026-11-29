@@ -766,7 +766,7 @@ details summary span {
 .sim-controls button { width:30px; cursor:pointer; }
 .sim-controls button:disabled { opacity:.4; }
 .sim-controls button[aria-pressed="true"] { color:#84e3eb; border-color:#69bbca; }
-.sim-controls input { width:64px; padding:0 5px; }
+.sim-controls input { width:96px; padding:0 5px; font-variant-numeric:tabular-nums; }
 .sim-controls output { font-variant-numeric:tabular-nums; }
 .footer-item {
   display: flex;

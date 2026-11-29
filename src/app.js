@@ -438,13 +438,17 @@ class Application {
       this.updateInspector();
       this.invalidate();
     });
-    $("simSpeed").addEventListener("input", (event) => {
-      const value = Number(event.target.value.trim().replace(",", "."));
+    const simSpeedInput = $("simSpeed");
+    const simSpeedFormat = new Intl.NumberFormat("sr-RS", { maximumSignificantDigits: 17 });
+    simSpeedInput.addEventListener("input", () => {
+      const entered = simSpeedInput.value.trim();
+      const grouped = /^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(entered);
+      const value = grouped ? parseLocale(entered) : Number(entered.replace(",", "."));
       if (Number.isFinite(value) && value > 0 && value <= 1e9)
         this.simulation.speed = value;
     });
-    $("simSpeed").addEventListener("change", () => {
-      $("simSpeed").value = String(this.simulation.speed).replace(".", ",");
+    simSpeedInput.addEventListener("change", () => {
+      simSpeedInput.value = simSpeedFormat.format(this.simulation.speed);
     });
     const choose = (id) =>
       $(id).addEventListener("click", () =>
