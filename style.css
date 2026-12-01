@@ -1338,7 +1338,7 @@ details summary span {
   flex: 1;
   min-width: 0;
 }
-.object-trash {
+.object-eye, .object-trash {
   flex-shrink: 0;
   display: grid;
   place-items: center;
@@ -1354,10 +1354,13 @@ details summary span {
     color 0.12s,
     border-color 0.12s;
 }
-.object-trash svg {
+.object-eye svg, .object-trash svg {
   width: 15px;
   height: 15px;
 }
+.object-eye:hover, .object-eye:focus-visible { background: #254353; color: #a5edfa; }
+.object-eye[aria-pressed="false"] { color: #8494a1; }
+.object-entry:has(.object-eye[aria-pressed="false"]) .object-label { color: #8494a1; }
 .object-trash:hover,
 .object-trash:focus-visible {
   color: #ffbac0;

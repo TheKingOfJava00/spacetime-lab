@@ -190,6 +190,7 @@ class Application {
   // gizmo is drawn at the corresponding position on the deformed curve.
   selectedTransformTarget() {
     const selection = this.selection;
+    if (selection?.id && this.sceneItemById(selection.id)?.hidden) return null;
     if (selection?.type === "body") {
       const body = this.selectedBody();
       if (body?.showVelocity && selection.endpoint === "velocity") {
@@ -293,7 +294,7 @@ class Application {
   // Povla?enje po?inje samo na prstenu. ?uvamo pre?nik i masu da Esc mo?e ta?no da vrati po?etno stanje.
   beginScale(x, y, center) {
     const body = this.selectedBody();
-    if (this.scaleDrag || this.transformMode !== "scale" || !body || !center)
+    if (this.scaleDrag || this.transformMode !== "scale" || !body || body.hidden || !center)
       return false;
     const radius = Math.hypot(x - center[0], y - center[1]);
     if (Math.abs(radius - SCALE_RING_PX) > 14) return false;
@@ -908,6 +909,8 @@ class Application {
     });
     // Separate, accessible trash button on every scene row (including clocks and rulers).
     $("objectList").addEventListener("click", (e) => {
+      const eye = e.target.closest("[data-visibility-id]");
+      if (eye) return this.toggleSceneVisibility(eye.dataset.visibilityId);
       const del = e.target.closest("[data-delete-id]");
       if (del) {
         e.preventDefault();
@@ -1472,6 +1475,8 @@ class Application {
     this.syncQuickPanels();
   }
   forwardQuickClick(event) {
+    const eye = event.target.closest("[data-visibility-id]");
+    if (eye) return this.toggleSceneVisibility(eye.dataset.visibilityId);
     const del = event.target.closest("[data-delete-id]");
     if (del) {
       const original = [
@@ -1598,6 +1603,20 @@ class Application {
     this.updateObjectList();
     this.dirty2d = true;
   }
+  sceneItemById(id) {
+    for (const items of [this.bodies, this.clocks, this.rulers, this.lasers, this.telescopes]) {
+      const item = items?.find(entry => entry.id === id);
+      if (item) return item;
+    }
+    return null;
+  }
+  toggleSceneVisibility(id) {
+    const item = this.sceneItemById(id);
+    if (!item) return;
+    item.hidden = !item.hidden;
+    this.updateObjectList();
+    this.dirty2d = true;
+  }
   selectSceneItem(id) {
     if (this.telescopes?.some((telescope) => telescope.id === id)) {
       this.select({ type: "telescope", id });
@@ -1665,19 +1684,19 @@ class Application {
     const list = $("objectList");
     const entries = [
       ...(this.telescopes || []).map((telescope) => ({
-        id: telescope.id,
+        id: telescope.id, hidden: telescope.hidden,
         label: "Teleskop",
         dot: "#9dd9e9",
         kind: "Instrument",
       })),
       ...(this.lasers || []).map((l) => ({
-        id: l.id,
+        id: l.id, hidden: l.hidden,
         label: "Laser",
         dot: "#ff404d",
         kind: "Instrument",
       })),
       ...this.bodies.map((b) => ({
-        id: b.id,
+        id: b.id, hidden: b.hidden,
         label: b.name,
         dot: b.color,
         kind:
@@ -1688,13 +1707,13 @@ class Application {
               : b.kind === "asteroid" ? "Asteroid" : "Planeta",
       })),
       ...this.clocks.map((c) => ({
-        id: c.id,
+        id: c.id, hidden: c.hidden,
         label: "Sat",
         dot: "#bdecb4",
         kind: "Instrument",
       })),
       ...this.rulers.map((r) => ({
-        id: r.id,
+        id: r.id, hidden: r.hidden,
         label: "Daljinometar",
         dot: "#f1c983",
         kind: "Instrument",
@@ -1705,7 +1724,7 @@ class Application {
       ? entries
           .map(
             (x) =>
-              `<div class="object-entry ${this.selection?.id === x.id ? "active" : ""}"><button type="button" class="object-select" data-select-id="${safe(x.id)}" title="Selektuj: ${safe(x.label)}"><span class="dot" style="background:${safe(x.dot)}"></span><span class="object-label">${safe(x.label)}</span></button><button type="button" class="object-trash" data-delete-id="${safe(x.id)}" title="Ukloni ${safe(x.label)} iz scene" aria-label="Obriši ${safe(x.label)} iz scene"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v7M14 10v7"/></svg></button></div>`,
+              `<div class="object-entry ${this.selection?.id === x.id ? "active" : ""}"><button type="button" class="object-select" data-select-id="${safe(x.id)}" title="Selektuj: ${safe(x.label)}"><span class="dot" style="background:${safe(x.dot)}"></span><span class="object-label">${safe(x.label)}</span></button><button type="button" class="object-eye" data-visibility-id="${safe(x.id)}" aria-pressed="${!x.hidden}" aria-label="Vidljivost: ${safe(x.label)}" title="${x.hidden ? "Prikaži" : "Sakrij"} ${safe(x.label)}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>${x.hidden ? '<path d="m3 3 18 18"/>' : ""}</svg></button><button type="button" class="object-trash" data-delete-id="${safe(x.id)}" title="Ukloni ${safe(x.label)} iz scene" aria-label="Obriši ${safe(x.label)} iz scene"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v7M14 10v7"/></svg></button></div>`,
           )
           .join("")
       : '<div class="empty-scene-list">Nema objekata na sceni.<small>Space → dodaj planetu, zvezdu, sat…</small></div>';

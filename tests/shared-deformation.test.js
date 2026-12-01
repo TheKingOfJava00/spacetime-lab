@@ -25,6 +25,20 @@ function scene() {
   const renderer = Object.assign(Object.create(Renderer3D.prototype), { app });
   return { app, renderer };
 }
+test("stellar interior contracts toward its own center beyond the former 8% floor", () => {
+  const star = { kind: "star", diameter: 20000, gravityG: 1e6, pos: [100, -200, 300] };
+  const remaining = (radius, gain) => {
+    const point = [star.pos[0], star.pos[1] + radius, star.pos[2]];
+    return radius + volumeDisplacement(point, [star], gain)[1];
+  };
+  assert.deepEqual(volumeDisplacement(star.pos, [star], 1e7), [0, 0, 0]);
+  for (const radius of [100, 5000, 9999, 10000, 10001]) {
+    const compressed = remaining(radius, 1e5);
+    const stronger = remaining(radius, 1e7);
+    assert.ok(stronger > 0 && stronger < compressed / 90 && compressed < radius * 0.01);
+    assert.ok(remaining(radius + 1, 1e7) > stronger);
+  }
+});
 test("all planes and 2D nodes use the identical 3D displacement field", () => {
   const { app, renderer } = scene();
   for (const [i, kind] of ["top", "front", "left"].entries()) {
@@ -58,6 +72,18 @@ test("distant sources converge to the neutral grid in every direction", () => {
     }
     assert.ok(previous < 0.01);
   }
+});
+test("local gain emphasizes the near field and reduces distant distortion at the same slider setting", () => {
+  const hole = { kind: "blackhole", diameter: 20, pos: [0, 0, 0] };
+  // For this hole the horizon is 10 km and the softened core is 20 km.
+  // Compare against the previous fixed-gain profile at the same two nodes.
+  function gainOverPrevious(radius) {
+    const weight = 0.5 / (1 + radius / 20) ** 2;
+    const previous = 0.92 * radius * weight / (1 + weight);
+    return -volumeDisplacement([radius, 0, 0], [hole], 1)[0] / previous;
+  }
+  assert.ok(gainOverPrevious(20) > 1.5);
+  assert.ok(gainOverPrevious(2000) < 0.6);
 });
 test("multiple sources are independent of insertion order and continuous across planes", () => {
   const a = body,

@@ -255,6 +255,7 @@ export class View2D {
       ctx.restore();
     }
     for (const b of this.app.bodies) {
+      if (b.hidden) continue;
       const p = this.screen(b.pos),
         rad = Math.max(
           s.minimumPixels / 2,
@@ -297,7 +298,7 @@ export class View2D {
       }
     }
     drawInstrumentScene(ctx, this.app, (p) => this.screen(p));
-    const sel = this.app.selectedTransformTarget?.() || this.app.selectedBody();
+    const sel = this.app.selectedTransformTarget ? this.app.selectedTransformTarget() : this.app.selectedBody();
     if (sel && this.app.transformMode === "scale")
       drawScaleRing(ctx, this.screen(sel.pos), this.app.scaleRingState());
     else if (sel) {
@@ -382,6 +383,7 @@ export class View2D {
     let best = null,
       dist = 1e9;
     for (const b of this.app.bodies) {
+      if (b.hidden) continue;
       const p = this.screen(b.pos),
         r = Math.max(
           10,
@@ -402,7 +404,7 @@ export class View2D {
     return planeHandle(body.displayPos || body.pos, size, AXES[this.kind].slice(0, 2), p => this.screen(p));
   }
   findGizmo(x, y) {
-    const b = this.app.selectedTransformTarget?.() || this.app.selectedBody();
+    const b = this.app.selectedTransformTarget ? this.app.selectedTransformTarget() : this.app.selectedBody();
     if (!b) return null;
     const plane = this.gizmoPlane(b);
     if (insidePlaneHandle(plane, x, y)) return plane.axes;

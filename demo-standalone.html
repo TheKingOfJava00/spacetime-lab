@@ -1346,7 +1346,7 @@ details summary span {
   flex: 1;
   min-width: 0;
 }
-.object-trash {
+.object-eye, .object-trash {
   flex-shrink: 0;
   display: grid;
   place-items: center;
@@ -1362,10 +1362,13 @@ details summary span {
     color 0.12s,
     border-color 0.12s;
 }
-.object-trash svg {
+.object-eye svg, .object-trash svg {
   width: 15px;
   height: 15px;
 }
+.object-eye:hover, .object-eye:focus-visible { background: #254353; color: #a5edfa; }
+.object-eye[aria-pressed="false"] { color: #8494a1; }
+.object-entry:has(.object-eye[aria-pressed="false"]) .object-label { color: #8494a1; }
 .object-trash:hover,
 .object-trash:focus-visible {
   color: #ffbac0;
@@ -2543,6 +2546,8 @@ planet1.motion_vector(0, 1, 0);"></textarea>
           <span class="footer-k">CURVATURE DISPLAY</span
           ><input
             id="amplifier"
+            aria-label="Jačina adaptivnog prikaza zakrivljenja"
+            title="Podešava jačinu prikaza. Lokalno pojačanje mreže opada sa udaljenošću od svakog tela."
             type="range"
             min="0"
             max="7"
@@ -3227,8 +3232,8 @@ function nodeMetricOffset(pos, bodies, extent) {
 
 // Shared display embedding for all views. Each source is evaluated at the
 // SAME neutral position: body order cannot change the deformation.
-// A regularised radial strain decays as 1/r?; displacement tends to zero as
-// 1/r at infinity. This is an illustration, not a solution of the GR metric.
+// The slider sets the display strength. Each source adapts its gain at each
+// node using a softened tidal profile, normalized to one at the source.
 // Zajedni?ka ilustracija za sve prikaze. Izvori se ra?unaju iz neutralne ta?ke, pa redosled tela ne menja rezultat.
 function volumeDisplacement(pos, bodies, amplifier) {
   const amp = Math.max(0, amplifier),
@@ -3238,14 +3243,26 @@ function volumeDisplacement(pos, bodies, amplifier) {
   for (const b of bodies) {
     const rs = rsKm(b);
     if (!(rs > 0)) continue;
-    const core = Math.max(b.diameter / 2, rs, 1e-9) + rs;
+    const radius = Math.max(b.diameter / 2, 1e-9);
+    const core = b.kind === "blackhole" ? Math.max(radius, rs) + rs : radius;
     const dv = subtract(b.pos, pos),
       r = length(dv);
-    const raw = (amp * (rs / core)) / (1 + r / core) ** 2;
+    const inverseRadiusSquared = 1 / (1 + (r / core) ** 2);
+    // Outside the core the tidal contrast falls as 1/r³. A weaker background
+    // keeps distant lines continuous, and compactness supplies the mass scale.
+    const tidalContrast = inverseRadiusSquared * Math.sqrt(inverseRadiusSquared);
+    const localGain = 0.4 + 3.6 * tidalContrast;
+    // Increase compression smoothly inside the material sphere. Both the
+    // correction and its slope vanish at the surface.
+    const depth = Math.max(0, 1 - (r / radius) ** 2);
+    const interiorGain = b.kind === "blackhole" ? 1 : 1 + depth * depth;
+    const raw = amp * (rs / core) * inverseRadiusSquared * localGain * interiorGain;
     weight += raw;
     for (let k = 0; k < 3; k++) weighted[k] += dv[k] * raw;
   }
-  return weighted.map((v) => 0.92 * (v / (1 + weight)));
+  // For an isolated source the displayed radius is r/(1+weight).
+  // A fixed multiplier here would leave a hollow core even at extreme gain.
+  return weighted.map((v) => v / (1 + weight));
 }
 // Compatibility helper: the normal component of the SAME vector field.
 // A source exactly in a plane produces in-plane contraction, not an arbitrary
@@ -4783,7 +4800,7 @@ function instrumentGeometry(app) {
       };
     }),
     rulers: (app.rulers || []).map((r) => ({
-      id: r.id,
+      id: r.id, hidden: r.hidden,
       ...rulerPaths(r, app.bodies, app.settings.amplifier),
     })),
     clocks: (app.clocks || []).map((c) => ({
@@ -4795,8 +4812,14 @@ function instrumentGeometry(app) {
   return value;
 }
 
+function visibleInstruments(app) {
+  const { lasers, clocks, rulers } = instrumentGeometry(app);
+  const visible = item => !item.hidden;
+  return { lasers: lasers.filter(visible), clocks: clocks.filter(visible), rulers: rulers.filter(visible) };
+}
+
 function drawInstrumentScene(ctx, app, project) {
-  const geometry = instrumentGeometry(app);
+  const geometry = visibleInstruments(app);
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.setLineDash([]);
@@ -4829,6 +4852,7 @@ function drawInstrumentScene(ctx, app, project) {
     ctx.setLineDash([]);
   };
   for (const body of app.bodies) {
+    if (body.hidden) continue;
     const arrow = projectedMotion(app, body, project);
     if (arrow) {
       const { a, b } = arrow;
@@ -4857,6 +4881,7 @@ function drawInstrumentScene(ctx, app, project) {
     }
   }
   for (const telescope of app.telescopes ?? []) {
+    if (telescope.hidden) continue;
     const p = project(telescope.pos);
     const aim = project(telescope.aim);
     const selected = app.selection?.type === "telescope" && app.selection.id === telescope.id;
@@ -5045,8 +5070,9 @@ function drawInstrumentScene(ctx, app, project) {
 }
 
 function hitInstrumentScene(app, project, x, y) {
-  const geometry = instrumentGeometry(app);
+  const geometry = visibleInstruments(app);
   for (const telescope of [...(app.telescopes ?? [])].reverse()) {
+    if (telescope.hidden) continue;
     const p = project(telescope.pos);
     const aim = project(telescope.aim);
     const centerDistance = p ? Math.hypot(x - p[0], y - p[1]) : Infinity;
@@ -5145,7 +5171,7 @@ function drawSnapTarget(ctx, p, origin = false) {
   ctx.restore();
 }
 function projectedMotion(app, body, project) {
-  if (!body.showVelocity) return null;
+  if (body.hidden || !body.showVelocity) return null;
   const a = project(body.pos),
     b = project(initialMotion(body, app.simulation, app.settings).tip);
   return a && b ? { a, b } : null;
@@ -5706,6 +5732,7 @@ class View2D {
       ctx.restore();
     }
     for (const b of this.app.bodies) {
+      if (b.hidden) continue;
       const p = this.screen(b.pos),
         rad = Math.max(
           s.minimumPixels / 2,
@@ -5748,7 +5775,7 @@ class View2D {
       }
     }
     drawInstrumentScene(ctx, this.app, (p) => this.screen(p));
-    const sel = this.app.selectedTransformTarget?.() || this.app.selectedBody();
+    const sel = this.app.selectedTransformTarget ? this.app.selectedTransformTarget() : this.app.selectedBody();
     if (sel && this.app.transformMode === "scale")
       drawScaleRing(ctx, this.screen(sel.pos), this.app.scaleRingState());
     else if (sel) {
@@ -5833,6 +5860,7 @@ class View2D {
     let best = null,
       dist = 1e9;
     for (const b of this.app.bodies) {
+      if (b.hidden) continue;
       const p = this.screen(b.pos),
         r = Math.max(
           10,
@@ -5853,7 +5881,7 @@ class View2D {
     return planeHandle(body.displayPos || body.pos, size, AXES[this.kind].slice(0, 2), p => this.screen(p));
   }
   findGizmo(x, y) {
-    const b = this.app.selectedTransformTarget?.() || this.app.selectedBody();
+    const b = this.app.selectedTransformTarget ? this.app.selectedTransformTarget() : this.app.selectedBody();
     if (!b) return null;
     const plane = this.gizmoPlane(b);
     if (insidePlaneHandle(plane, x, y)) return plane.axes;
@@ -6629,6 +6657,7 @@ class Renderer3D {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.sidx);
     const selected = bodiesOnly ? null : this.app.selectedBody();
     for (const b of this.app.bodies) {
+      if (b.hidden) continue;
       const pos = b.pos.map((x) => x / s.worldScale),
         radius = this.visualRadius(b);
       gl.uniform3fv(
@@ -6687,6 +6716,7 @@ class Renderer3D {
     gl.uniform1i(this.sv.kind, 3);
     gl.uniform1i(this.sv.selected, 0);
     for (const body of this.app.bodies) {
+      if (body.hidden) continue;
       if (body.kind !== "star") continue;
       gl.uniform3fv(
         this.sv.center,
@@ -6757,6 +6787,7 @@ class Renderer3D {
     gl.uniform1f(this.lv.fogRange, 1);
     this.bindLines(this.trailBuffer);
     for (const body of this.app.bodies) {
+      if (body.hidden) continue;
       const trail = trails.get(body);
       if (body.kind !== "planet" || !trail || trail.length < 2) continue;
       const color = hexRgb(body.color);
@@ -6790,6 +6821,7 @@ class Renderer3D {
     const selected = this.app.selectedBody();
     ctx.font = "11px system-ui";
     for (const b of this.app.bodies) {
+      if (b.hidden) continue;
       const p = this.positionToScreen(b.pos);
       if (!p || p[0] < -25 || p[0] > w + 25 || p[1] < -25 || p[1] > h + 25)
         continue;
@@ -6858,7 +6890,7 @@ class Renderer3D {
         ctx.restore();
       }
     }
-    if (selected && this.app.transformMode === "scale") {
+    if (selected && !selected.hidden && this.app.transformMode === "scale") {
       const center = this.positionToScreen(selected.pos);
       if (center) drawScaleRing(ctx, center, this.app.scaleRingState());
       return;
@@ -6936,6 +6968,7 @@ class Renderer3D {
     let best = null,
       min = Infinity;
     for (const b of this.app.bodies) {
+      if (b.hidden) continue;
       const p = this.positionToScreen(b.pos);
       if (!p) continue;
       const dist = Math.hypot(x - p[0], y - p[1]);
@@ -6967,7 +7000,7 @@ class Renderer3D {
   // Sve tri ru?ice su projekcije stvarnih ortogonalnih osa, zato uglovi na ekranu ne moraju biti 90?.
   gizmoHandles() {
     const body =
-      this.app.selectedTransformTarget?.() || this.app.selectedBody();
+      this.app.selectedTransformTarget ? this.app.selectedTransformTarget() : this.app.selectedBody();
     if (!body) return [];
     const position = body.displayPos || body.pos;
     const origin = this.positionToScreen(position);
@@ -7526,7 +7559,7 @@ function setupSceneScriptEditor(panel, execute) {
 
 // ========= app.js =========
 /**
- * Povezuje korisni?ki interfejs, stanje scene i oba renderera.
+ * Povezuje korisni?ki interfejs, stanje scene i ddd oba renderera.
  */
 const $ = (id) => document.getElementById(id);
 const safe = (str) =>
@@ -7678,6 +7711,7 @@ class Application {
   // gizmo is drawn at the corresponding position on the deformed curve.
   selectedTransformTarget() {
     const selection = this.selection;
+    if (selection?.id && this.sceneItemById(selection.id)?.hidden) return null;
     if (selection?.type === "body") {
       const body = this.selectedBody();
       if (body?.showVelocity && selection.endpoint === "velocity") {
@@ -7781,7 +7815,7 @@ class Application {
   // Povla?enje po?inje samo na prstenu. ?uvamo pre?nik i masu da Esc mo?e ta?no da vrati po?etno stanje.
   beginScale(x, y, center) {
     const body = this.selectedBody();
-    if (this.scaleDrag || this.transformMode !== "scale" || !body || !center)
+    if (this.scaleDrag || this.transformMode !== "scale" || !body || body.hidden || !center)
       return false;
     const radius = Math.hypot(x - center[0], y - center[1]);
     if (Math.abs(radius - SCALE_RING_PX) > 14) return false;
@@ -8396,6 +8430,8 @@ class Application {
     });
     // Separate, accessible trash button on every scene row (including clocks and rulers).
     $("objectList").addEventListener("click", (e) => {
+      const eye = e.target.closest("[data-visibility-id]");
+      if (eye) return this.toggleSceneVisibility(eye.dataset.visibilityId);
       const del = e.target.closest("[data-delete-id]");
       if (del) {
         e.preventDefault();
@@ -8960,6 +8996,8 @@ class Application {
     this.syncQuickPanels();
   }
   forwardQuickClick(event) {
+    const eye = event.target.closest("[data-visibility-id]");
+    if (eye) return this.toggleSceneVisibility(eye.dataset.visibilityId);
     const del = event.target.closest("[data-delete-id]");
     if (del) {
       const original = [
@@ -9086,6 +9124,20 @@ class Application {
     this.updateObjectList();
     this.dirty2d = true;
   }
+  sceneItemById(id) {
+    for (const items of [this.bodies, this.clocks, this.rulers, this.lasers, this.telescopes]) {
+      const item = items?.find(entry => entry.id === id);
+      if (item) return item;
+    }
+    return null;
+  }
+  toggleSceneVisibility(id) {
+    const item = this.sceneItemById(id);
+    if (!item) return;
+    item.hidden = !item.hidden;
+    this.updateObjectList();
+    this.dirty2d = true;
+  }
   selectSceneItem(id) {
     if (this.telescopes?.some((telescope) => telescope.id === id)) {
       this.select({ type: "telescope", id });
@@ -9153,19 +9205,19 @@ class Application {
     const list = $("objectList");
     const entries = [
       ...(this.telescopes || []).map((telescope) => ({
-        id: telescope.id,
+        id: telescope.id, hidden: telescope.hidden,
         label: "Teleskop",
         dot: "#9dd9e9",
         kind: "Instrument",
       })),
       ...(this.lasers || []).map((l) => ({
-        id: l.id,
+        id: l.id, hidden: l.hidden,
         label: "Laser",
         dot: "#ff404d",
         kind: "Instrument",
       })),
       ...this.bodies.map((b) => ({
-        id: b.id,
+        id: b.id, hidden: b.hidden,
         label: b.name,
         dot: b.color,
         kind:
@@ -9176,13 +9228,13 @@ class Application {
               : b.kind === "asteroid" ? "Asteroid" : "Planeta",
       })),
       ...this.clocks.map((c) => ({
-        id: c.id,
+        id: c.id, hidden: c.hidden,
         label: "Sat",
         dot: "#bdecb4",
         kind: "Instrument",
       })),
       ...this.rulers.map((r) => ({
-        id: r.id,
+        id: r.id, hidden: r.hidden,
         label: "Daljinometar",
         dot: "#f1c983",
         kind: "Instrument",
@@ -9193,7 +9245,7 @@ class Application {
       ? entries
           .map(
             (x) =>
-              `<div class="object-entry ${this.selection?.id === x.id ? "active" : ""}"><button type="button" class="object-select" data-select-id="${safe(x.id)}" title="Selektuj: ${safe(x.label)}"><span class="dot" style="background:${safe(x.dot)}"></span><span class="object-label">${safe(x.label)}</span></button><button type="button" class="object-trash" data-delete-id="${safe(x.id)}" title="Ukloni ${safe(x.label)} iz scene" aria-label="Obriši ${safe(x.label)} iz scene"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v7M14 10v7"/></svg></button></div>`,
+              `<div class="object-entry ${this.selection?.id === x.id ? "active" : ""}"><button type="button" class="object-select" data-select-id="${safe(x.id)}" title="Selektuj: ${safe(x.label)}"><span class="dot" style="background:${safe(x.dot)}"></span><span class="object-label">${safe(x.label)}</span></button><button type="button" class="object-eye" data-visibility-id="${safe(x.id)}" aria-pressed="${!x.hidden}" aria-label="Vidljivost: ${safe(x.label)}" title="${x.hidden ? "Prikaži" : "Sakrij"} ${safe(x.label)}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>${x.hidden ? '<path d="m3 3 18 18"/>' : ""}</svg></button><button type="button" class="object-trash" data-delete-id="${safe(x.id)}" title="Ukloni ${safe(x.label)} iz scene" aria-label="Obriši ${safe(x.label)} iz scene"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v7M14 10v7"/></svg></button></div>`,
           )
           .join("")
       : '<div class="empty-scene-list">Nema objekata na sceni.<small>Space → dodaj planetu, zvezdu, sat…</small></div>';

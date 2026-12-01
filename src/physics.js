@@ -430,8 +430,8 @@ export function nodeMetricOffset(pos, bodies, extent) {
 
 // Shared display embedding for all views. Each source is evaluated at the
 // SAME neutral position: body order cannot change the deformation.
-// A regularised radial strain decays as 1/r?; displacement tends to zero as
-// 1/r at infinity. This is an illustration, not a solution of the GR metric.
+// The slider sets the display strength. Each source adapts its gain at each
+// node using a softened tidal profile, normalized to one at the source.
 // Zajedni?ka ilustracija za sve prikaze. Izvori se ra?unaju iz neutralne ta?ke, pa redosled tela ne menja rezultat.
 export function volumeDisplacement(pos, bodies, amplifier) {
   const amp = Math.max(0, amplifier),
@@ -441,14 +441,26 @@ export function volumeDisplacement(pos, bodies, amplifier) {
   for (const b of bodies) {
     const rs = rsKm(b);
     if (!(rs > 0)) continue;
-    const core = Math.max(b.diameter / 2, rs, 1e-9) + rs;
+    const radius = Math.max(b.diameter / 2, 1e-9);
+    const core = b.kind === "blackhole" ? Math.max(radius, rs) + rs : radius;
     const dv = subtract(b.pos, pos),
       r = length(dv);
-    const raw = (amp * (rs / core)) / (1 + r / core) ** 2;
+    const inverseRadiusSquared = 1 / (1 + (r / core) ** 2);
+    // Outside the core the tidal contrast falls as 1/r³. A weaker background
+    // keeps distant lines continuous, and compactness supplies the mass scale.
+    const tidalContrast = inverseRadiusSquared * Math.sqrt(inverseRadiusSquared);
+    const localGain = 0.4 + 3.6 * tidalContrast;
+    // Increase compression smoothly inside the material sphere. Both the
+    // correction and its slope vanish at the surface.
+    const depth = Math.max(0, 1 - (r / radius) ** 2);
+    const interiorGain = b.kind === "blackhole" ? 1 : 1 + depth * depth;
+    const raw = amp * (rs / core) * inverseRadiusSquared * localGain * interiorGain;
     weight += raw;
     for (let k = 0; k < 3; k++) weighted[k] += dv[k] * raw;
   }
-  return weighted.map((v) => 0.92 * (v / (1 + weight)));
+  // For an isolated source the displayed radius is r/(1+weight).
+  // A fixed multiplier here would leave a hollow core even at extreme gain.
+  return weighted.map((v) => v / (1 + weight));
 }
 // Compatibility helper: the normal component of the SAME vector field.
 // A source exactly in a plane produces in-plane contraction, not an arbitrary

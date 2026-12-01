@@ -90,7 +90,7 @@ export function instrumentGeometry(app) {
       };
     }),
     rulers: (app.rulers || []).map((r) => ({
-      id: r.id,
+      id: r.id, hidden: r.hidden,
       ...rulerPaths(r, app.bodies, app.settings.amplifier),
     })),
     clocks: (app.clocks || []).map((c) => ({
@@ -102,8 +102,14 @@ export function instrumentGeometry(app) {
   return value;
 }
 
+function visibleInstruments(app) {
+  const { lasers, clocks, rulers } = instrumentGeometry(app);
+  const visible = item => !item.hidden;
+  return { lasers: lasers.filter(visible), clocks: clocks.filter(visible), rulers: rulers.filter(visible) };
+}
+
 export function drawInstrumentScene(ctx, app, project) {
-  const geometry = instrumentGeometry(app);
+  const geometry = visibleInstruments(app);
   ctx.save();
   ctx.globalAlpha = 1;
   ctx.setLineDash([]);
@@ -136,6 +142,7 @@ export function drawInstrumentScene(ctx, app, project) {
     ctx.setLineDash([]);
   };
   for (const body of app.bodies) {
+    if (body.hidden) continue;
     const arrow = projectedMotion(app, body, project);
     if (arrow) {
       const { a, b } = arrow;
@@ -164,6 +171,7 @@ export function drawInstrumentScene(ctx, app, project) {
     }
   }
   for (const telescope of app.telescopes ?? []) {
+    if (telescope.hidden) continue;
     const p = project(telescope.pos);
     const aim = project(telescope.aim);
     const selected = app.selection?.type === "telescope" && app.selection.id === telescope.id;
@@ -352,8 +360,9 @@ export function drawInstrumentScene(ctx, app, project) {
 }
 
 export function hitInstrumentScene(app, project, x, y) {
-  const geometry = instrumentGeometry(app);
+  const geometry = visibleInstruments(app);
   for (const telescope of [...(app.telescopes ?? [])].reverse()) {
+    if (telescope.hidden) continue;
     const p = project(telescope.pos);
     const aim = project(telescope.aim);
     const centerDistance = p ? Math.hypot(x - p[0], y - p[1]) : Infinity;
@@ -454,7 +463,7 @@ export function drawSnapTarget(ctx, p, origin = false) {
 import { initialMotion } from "./simulation.js";
 
 function projectedMotion(app, body, project) {
-  if (!body.showVelocity) return null;
+  if (body.hidden || !body.showVelocity) return null;
   const a = project(body.pos),
     b = project(initialMotion(body, app.simulation, app.settings).tip);
   return a && b ? { a, b } : null;

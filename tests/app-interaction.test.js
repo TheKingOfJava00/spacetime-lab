@@ -87,6 +87,25 @@ function makeApplication() {
   return { app, callbacks, elements };
 }
 
+test("hiding a selected body removes its viewport targets while keeping its gravitational field", () => {
+  const { app } = makeApplication();
+  const body = { id: "star1", kind: "star", pos: [0, 0, 0], diameter: 100, gravityG: 20 };
+  app.bodies.push(body);
+  app.selection = { type: "body", id: body.id };
+  const field = () => visualDisplacement([100, 0, 0], app.bodies, 1e5);
+  const before = field();
+  const view = Object.assign(Object.create(View2D.prototype), { app, ppu: 1, screen: pos => pos });
+  Object.assign(app.settings, { worldScale: 1, minimumPixels: 10 });
+  app.toggleSceneVisibility(body.id);
+  assert.equal(view.findObject(0, 0), null);
+  assert.equal(app.selectedTransformTarget(), null);
+  assert.ok(before[0] < 0);
+  assert.deepEqual(field(), before);
+  app.toggleSceneVisibility(body.id);
+  assert.equal(view.findObject(0, 0), body);
+  assert.equal(app.selectedTransformTarget(), body);
+});
+
 test("telescope placement, selection and removal use the scene instrument workflow", () => {
   const { app } = makeApplication();
   app.telescopes = [];

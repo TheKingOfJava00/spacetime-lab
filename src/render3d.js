@@ -700,6 +700,7 @@ export class Renderer3D {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.sidx);
     const selected = bodiesOnly ? null : this.app.selectedBody();
     for (const b of this.app.bodies) {
+      if (b.hidden) continue;
       const pos = b.pos.map((x) => x / s.worldScale),
         radius = this.visualRadius(b);
       gl.uniform3fv(
@@ -758,6 +759,7 @@ export class Renderer3D {
     gl.uniform1i(this.sv.kind, 3);
     gl.uniform1i(this.sv.selected, 0);
     for (const body of this.app.bodies) {
+      if (body.hidden) continue;
       if (body.kind !== "star") continue;
       gl.uniform3fv(
         this.sv.center,
@@ -828,6 +830,7 @@ export class Renderer3D {
     gl.uniform1f(this.lv.fogRange, 1);
     this.bindLines(this.trailBuffer);
     for (const body of this.app.bodies) {
+      if (body.hidden) continue;
       const trail = trails.get(body);
       if (body.kind !== "planet" || !trail || trail.length < 2) continue;
       const color = hexRgb(body.color);
@@ -861,6 +864,7 @@ export class Renderer3D {
     const selected = this.app.selectedBody();
     ctx.font = "11px system-ui";
     for (const b of this.app.bodies) {
+      if (b.hidden) continue;
       const p = this.positionToScreen(b.pos);
       if (!p || p[0] < -25 || p[0] > w + 25 || p[1] < -25 || p[1] > h + 25)
         continue;
@@ -929,7 +933,7 @@ export class Renderer3D {
         ctx.restore();
       }
     }
-    if (selected && this.app.transformMode === "scale") {
+    if (selected && !selected.hidden && this.app.transformMode === "scale") {
       const center = this.positionToScreen(selected.pos);
       if (center) drawScaleRing(ctx, center, this.app.scaleRingState());
       return;
@@ -1007,6 +1011,7 @@ export class Renderer3D {
     let best = null,
       min = Infinity;
     for (const b of this.app.bodies) {
+      if (b.hidden) continue;
       const p = this.positionToScreen(b.pos);
       if (!p) continue;
       const dist = Math.hypot(x - p[0], y - p[1]);
@@ -1038,7 +1043,7 @@ export class Renderer3D {
   // Sve tri ru?ice su projekcije stvarnih ortogonalnih osa, zato uglovi na ekranu ne moraju biti 90?.
   gizmoHandles() {
     const body =
-      this.app.selectedTransformTarget?.() || this.app.selectedBody();
+      this.app.selectedTransformTarget ? this.app.selectedTransformTarget() : this.app.selectedBody();
     if (!body) return [];
     const position = body.displayPos || body.pos;
     const origin = this.positionToScreen(position);
